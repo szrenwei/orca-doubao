@@ -1,0 +1,17 @@
+{
+  "name": "doubao-orca-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Doubao ACP chat for Orca",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "types": "node scripts/orca.mjs types",
+    "test": "node scripts/orca.mjs test",
+    "check": "node scripts/orca.mjs check",
+    "validate": "node scripts/orca.mjs validate"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 2,
+  "id": "doubao",
+  "name": "Doubao",
+  "version": "0.1.0",
+  "description": "在 Orca 中使用本机 Doubao：流式聊天、工具审批、模型选择与会话恢复。",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "doubao",
+        "title": "Doubao",
+        "icon": "bot",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [{ "id": "doubao", "text": "Doubao", "icon": "bot", "tooltip": "Doubao ACP" }],
+    "settings": [
+      { "key": "command", "title": "Doubao 可执行文件", "type": "string", "default": "doubao", "description": "命令名或绝对路径；默认自动定位 npm 安装的原生运行时。" },
+      { "key": "defaultDirectory", "title": "默认工作目录", "type": "string", "default": "", "description": "无选中 Orca 工作区时使用的本机绝对路径。" }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "settings:own" }
+  ]
+}
