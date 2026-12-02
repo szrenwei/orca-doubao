@@ -29,12 +29,20 @@ doubao auth status
 
 ## 安装
 
-在 Orca 桌面应用中打开 **Settings → Plugins**，启用插件系统，再安装本文件夹。
+解压发布包，在 Orca 桌面应用中打开 **Settings → Plugins**，启用插件系统，再安装解压后的 `doubao` 文件夹。安装目录中不应包含 `node_modules`。
 也可以使用连接到该桌面运行环境的官方 CLI：
 
 ```sh
 orca plugin install ./doubao --json
 ```
+
+从 GitHub 安装固定版本：
+
+```sh
+orca plugin install szrenwei/orca-doubao@v0.1.0 --json
+```
+
+仓库为私有时，运行 Orca 的机器需要先配置能读取仓库的 Git 凭证。使用 GitHub 安装后，插件 ID 为 `szrenwei.doubao`。
 
 第一次安装会返回 `approval_required`，包含插件权限和本次内容的 fingerprint。审查后使用返回的完整 `--approve` 命令安装。不要复用其他版本的 fingerprint。
 
@@ -70,6 +78,8 @@ npm run typecheck
 npm test
 npm run check
 npm run validate
+# 提交变更后生成干净的安装目录和 ZIP
+npm run package
 ```
 
 `npm test` 默认只运行契约测试。真实测试会创建一段 Doubao 测试会话，并请求一条不使用工具的回复；需要已登录且能访问 Doubao：
@@ -81,12 +91,14 @@ DOUBAO_LIVE_TEST=1 npm test
 开发加载：
 
 ```sh
-orca plugin dev load . --json
+orca plugin dev load ./dist/plugin --json
 # 审查后使用返回的 --approve 命令
 orca plugin open local.doubao --panel doubao --json
 ```
 
 本机部分 headless daemon CLI 缺少插件开发资源时，可把 `ORCA_PLUGIN_CLI` 设置为同版本完整安装中的 `out/cli/index.js`，再运行上述 npm 命令。它只影响开发检查，不影响插件运行。
+
+`npm run package` 只复制 Git 跟踪的文件到 `dist/plugin`，并生成 `dist/doubao-<版本>.zip`。对安装目录执行 `orca plugin inspect ./dist/plugin --json`；开发依赖不会进入安装包。
 
 若 runtime 返回 `Plugin service is not available on this runtime`，该 runtime 没有提供插件服务；需在提供插件服务的 Orca 桌面运行环境中安装。类型检查、契约测试和真实 Doubao ACP 测试仍可独立执行。
 

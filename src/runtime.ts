@@ -15,9 +15,8 @@ export async function resolveDoubao(command = 'doubao', cwd: string): Promise<La
   const directory = await realpath(cwd)
   if (!(await stat(directory)).isDirectory()) throw new Error('工作目录不存在或不是文件夹。')
   const home = homedir()
-  const paths = command === 'doubao'
-    ? [...(process.env.PATH ?? '').split(delimiter), join(home, '.npm-global', 'bin'), join(home, '.local', 'bin')].map((dir) => join(dir, process.platform === 'win32' ? 'doubao.cmd' : 'doubao'))
-    : [command]
+  const paths = isAbsolute(command) ? [command]
+    : [...(process.env.PATH ?? '').split(delimiter), join(home, '.npm-global', 'bin'), join(home, '.local', 'bin')].map((dir) => join(dir, process.platform === 'win32' ? `${command}.cmd` : command))
   let selected = ''
   for (const path of paths) if (isAbsolute(path) && await executable(path)) { selected = path; break }
   let resolved = selected ? await realpath(selected) : ''

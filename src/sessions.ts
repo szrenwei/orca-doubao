@@ -18,6 +18,8 @@ type Entry = {
   answers: Map<string, { approval: Approval; resolve: (value: any) => void }>
   publishTimer?: ReturnType<typeof setTimeout>
   saveTimer?: ReturnType<typeof setTimeout>
+  disconnecting?: Promise<void>
+  stoppingTask?: Promise<void>
 }
 type Dependencies = {
   storage: Storage
@@ -147,7 +149,12 @@ export class Sessions {
       entry = this.entry(newState(directory))
       this.entries.set(entry.state.id, entry)
     }
-    const onAbort = () => { void this.disconnect(entry.state.id) }
+    const onAbort = () => {
+      void this.disconnect(entry.state.id).catch((error) => {
+        entry.state.error = `连接取消后的清理失败：${errorText(error)}`
+        if (!this.disposed) this.publish(entry)
+      })
+    }
     if (signal?.aborted) throw new Error('连接已取消。')
     signal?.addEventListener('abort', onAbort, { once: true })
     try { await this.connect(entry); await this.persist(entry); return this.snapshot(entry) }
@@ -156,6 +163,7 @@ export class Sessions {
   }
 
   private connect(entry: Entry): Promise<void> {
+    if (entry.disconnecting || entry.stoppingTask || entry.state.status === 'stopping') return Promise.reject(new Error('请等待当前连接停止后再恢复。'))
     if (entry.connection && !entry.connection.isClosed && !entry.connecting) return Promise.resolve()
     return entry.connecting ??= this.start(entry).finally(() => { entry.connecting = undefined })
   }
@@ -306,7 +314,7 @@ export class Sessions {
     this.changed(entry)
     try { await this.persist(entry) }
     catch (error) { this.failure(entry, error); throw error }
-    if (entry.stopping || this.disposed) return this.snapshot(entry)
+    if (entry.stopping || this.disposed) throw new Error('消息已取消，未提交给 Doubao。')
     const peer = entry.connection!
     entry.prompt = (async () => {
       try {
@@ -339,32 +347,50 @@ export class Sessions {
 
   async stop(id: string): Promise<Session> {
     const entry = this.require(id)
-    entry.stopping = true
-    entry.state.status = 'stopping'
-    this.clearAnswers(entry)
-    this.changed(entry)
-    if (entry.connection && !entry.connection.isClosed) entry.connection.notify('session/cancel', { sessionId: entry.state.nativeId })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const finished = await Promise.race([entry.prompt?.then(() => true) ?? Promise.resolve(true), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 10_000) })])
-    clearTimeout(timer)
-    if (!finished) await this.disconnect(id)
-    entry.state.status = 'stopped'
-    this.changed(entry)
-    await this.persist(entry)
+    if (entry.stoppingTask) { await entry.stoppingTask; return this.snapshot(entry) }
+    entry.stoppingTask = (async () => {
+      entry.stopping = true
+      entry.state.status = 'stopping'
+      const prompt = entry.prompt
+      this.clearAnswers(entry)
+      this.changed(entry)
+      if (entry.connection && !entry.connection.isClosed) entry.connection.notify('session/cancel', { sessionId: entry.state.nativeId })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finished = await Promise.race([prompt?.then(() => true) ?? Promise.resolve(true), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 10_000) })])
+      clearTimeout(timer)
+      if (!finished) await this.disconnect(id)
+      entry.state.status = 'stopped'
+      this.changed(entry)
+      await this.persist(entry)
+    })()
+    try { await entry.stoppingTask }
+    finally { entry.stoppingTask = undefined }
     return this.snapshot(entry)
   }
 
   async disconnect(id: string): Promise<Session> {
     const entry = this.require(id)
+    if (entry.disconnecting) { await entry.disconnecting; return this.snapshot(entry) }
     entry.stopping = true
+    entry.state.status = 'stopping'
     this.clearAnswers(entry)
-    const peer = entry.connection
-    entry.connection = undefined
-    if (peer) await peer.close()
-    if (entry.prompt) await entry.prompt
-    entry.state.status = 'stopped'
     this.changed(entry)
-    await this.persist(entry)
+    const peer = entry.connection
+    const prompt = entry.prompt
+    entry.connection = undefined
+    entry.disconnecting = (async () => {
+      try {
+        if (peer && !peer.isClosed && entry.state.nativeId) peer.notify('session/cancel', { sessionId: entry.state.nativeId })
+        if (peer) await peer.close()
+        if (prompt) await prompt
+      } finally {
+        entry.state.status = 'stopped'
+        this.changed(entry)
+        await this.persist(entry)
+      }
+    })()
+    try { await entry.disconnecting }
+    finally { entry.disconnecting = undefined }
     return this.snapshot(entry)
   }
 
@@ -388,7 +414,12 @@ export class Sessions {
 
   async dispose(): Promise<void> {
     this.disposed = true
-    for (const entry of this.entries.values()) { clearTimeout(entry.publishTimer); clearTimeout(entry.saveTimer); entry.stopping = true; this.clearAnswers(entry) }
+    for (const entry of this.entries.values()) {
+      clearTimeout(entry.publishTimer); clearTimeout(entry.saveTimer)
+      if (busy(entry.state)) entry.state.messages.push({ id: randomUUID(), role: 'notice', text: '插件停止时本轮尚未结束。恢复后先确认最后一步是否完成。' })
+      entry.stopping = true; this.clearAnswers(entry)
+      if (entry.connection && !entry.connection.isClosed && entry.state.nativeId) entry.connection.notify('session/cancel', { sessionId: entry.state.nativeId })
+    }
     await Promise.all([...this.entries.values()].map(async (entry) => {
       await entry.connection?.close()
       entry.connection = undefined

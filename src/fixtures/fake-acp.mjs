@@ -1,4 +1,13 @@
 import readline from 'node:readline'
+import { spawn } from 'node:child_process'
+
+let helper
+let helperReady = Promise.resolve()
+if (process.argv.includes('--with-helper')) {
+  const output = process.argv.includes('--helper-no-pipes') ? 'ignore' : 'inherit'
+  helper = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); process.send('ready'); setInterval(() => {}, 1000)"], { stdio: ['ignore', output, output, 'ipc'] })
+  helperReady = new Promise((resolve) => helper.once('message', resolve))
+}
 
 const config = () => [{ id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'default', options: [{ value: 'default', name: '默认模型' }, { value: 'other', name: '另一个模型' }] }]
 const modes = { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] }
@@ -13,7 +22,8 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   const message = JSON.parse(line)
   const reply = (result) => output({ id: message.id, result })
   if (message.method === 'initialize') {
-    const bytes = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1, agentInfo: { name: '测试豆包' }, agentCapabilities: { loadSession: true } } }) + '\n')
+    await helperReady
+    const bytes = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1, agentInfo: { name: '测试豆包' }, agentCapabilities: { loadSession: true }, _meta: { helperPid: helper?.pid } } }) + '\n')
     const index = bytes.indexOf(Buffer.from('豆')) + 1
     process.stdout.write(bytes.subarray(0, index))
     await new Promise((resolve) => setImmediate(resolve))

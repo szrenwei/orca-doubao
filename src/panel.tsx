@@ -92,11 +92,15 @@ function QuestionField({ approval, name, field }: { approval: Approval; name: st
 
 function ApprovalView({ session, approval }: { session: Session; approval: Approval }) {
   const submit = (optionId?: string, reject = false) => act(async () => {
-    const content = Object.fromEntries(Object.entries(approval.schema?.properties ?? {}).map(([name, field]) => {
+    const required = Array.isArray(approval.schema?.required) ? approval.schema.required : []
+    const content = Object.fromEntries(Object.entries(approval.schema?.properties ?? {}).flatMap(([name, field]) => {
       const spec = field as any
-      let value = read(answers)[`${approval.id}:${name}`] ?? spec.default ?? (spec.type === 'boolean' ? false : '')
+      const fieldKey = `${approval.id}:${name}`
+      const provided = Object.hasOwn(read(answers), fieldKey)
+      let value = read(answers)[fieldKey] ?? spec.default ?? (spec.type === 'boolean' ? false : '')
+      if (!required.includes(name) && spec.default === undefined && (!provided || value === '')) return []
       if (['integer', 'number'].includes(spec.type) && value !== '') value = Number(value)
-      return [name, value]
+      return [[name, value]]
     }))
     accept(await plugin.request('doubao.answer', { id: session.id, requestId: approval.id, ...(optionId ? { optionId } : {}), ...(approval.kind === 'question' ? { content } : {}), reject }))
   })

@@ -8,7 +8,8 @@
     "types": "node scripts/orca.mjs types",
     "test": "node scripts/orca.mjs test",
     "check": "node scripts/orca.mjs check",
-    "validate": "node scripts/orca.mjs validate"
+    "validate": "node scripts/orca.mjs validate",
+    "package": "node scripts/package.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

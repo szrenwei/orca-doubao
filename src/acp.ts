@@ -117,14 +117,21 @@ export class AcpConnection {
     this.closing = true
     this.fail(new Error('Doubao ACP 连接已关闭。'))
     this.child.stdin.end()
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.signal('SIGTERM')
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([this.exit, new Promise<void>((resolve) => { timer = setTimeout(resolve, 1500) })])
+    this.signal('SIGTERM')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const closed = await Promise.race([this.exit.then(() => true), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 1500) })])
+    clearTimeout(timer)
+    // The process-group leader may have exited while descendants still hold the pipes.
+    // Escalate for the owned group based on pipe closure, not the leader's exitCode.
+    this.signal('SIGKILL')
+    if (!closed) {
+      const confirmed = await Promise.race([this.exit.then(() => true), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 1500) })])
       clearTimeout(timer)
-      if (this.child.exitCode === null && this.child.signalCode === null) this.signal('SIGKILL')
+      if (!confirmed) {
+        this.child.stdout.destroy(); this.child.stderr.destroy(); this.child.stdin.destroy()
+        throw new Error('Doubao 进程清理未在限定时间内完成。')
+      }
     }
-    await this.exit
   }
 
   private signal(signal: NodeJS.Signals): void {

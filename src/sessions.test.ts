@@ -8,14 +8,14 @@ import type { Session } from './protocol'
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-acp.mjs')
 
-async function harness() {
+async function harness(withHelper = false) {
   const cwd = await mkdtemp(join(tmpdir(), 'doubao-contract-'))
   const saved = new Map<string, unknown>()
   const snapshots = new Map<string, Session>()
   const listeners = new Set<() => void>()
   const deps = { storage: { get: async (key: string) => saved.get(key), set: async (key: string, value: unknown) => { saved.set(key, structuredClone(value)) }, delete: async (key: string) => { saved.delete(key) } },
     command: async () => 'test', publish: (state: Session) => { snapshots.set(state.id, state); for (const wake of listeners) wake() },
-    launch: async (_command: string, directory: string) => ({ command: process.execPath, args: [fixture], cwd: directory }) }
+    launch: async (_command: string, directory: string) => ({ command: process.execPath, args: [fixture, ...(withHelper ? ['--with-helper'] : [])], cwd: directory }) }
   const manager = new Sessions(deps)
   const wait = (id: string, predicate: (session: Session) => boolean) => new Promise<Session>((resolve, reject) => {
     const timer = setTimeout(() => { listeners.delete(check); reject(new Error('等待会话状态超时')) }, 5000)
@@ -103,4 +103,60 @@ test('question answers enforce required fields, types and allowed values', () =>
   assert.throws(() => validateAnswer(schema, { choice: 'c' }), /不在选项/)
   assert.throws(() => validateAnswer(schema, { choice: 'a', count: 1.5 }), /整数/)
   validateAnswer(schema, { choice: 'b', count: 2 })
+})
+
+test('disconnect rejects a new send and reconnect until the old process group is closed', async () => {
+  if (process.platform === 'win32') return
+  const h = await harness(true)
+  try {
+    const session = await h.manager.open(h.cwd)
+    await h.manager.send(session.id, 'wait')
+    const closing = h.manager.disconnect(session.id)
+    // The old prompt settles first; its stopped publication must not open the lock.
+    await h.wait(session.id, (state) => state.status === 'stopped')
+    await assert.rejects(h.manager.send(session.id, 'hello'), /停止后再恢复|当前操作/)
+    await assert.rejects(h.manager.open(h.cwd, session.id), /停止后再恢复/)
+    assert.equal((await closing).status, 'stopped')
+  } finally { await h.close() }
+})
+
+test('stop stays locked while the old prompt waits for persistence', async () => {
+  const h = await harness()
+  let release = () => {}
+  try {
+    const session = await h.manager.open(h.cwd)
+    await h.manager.send(session.id, 'wait')
+    const original = h.deps.storage.set
+    let blockOnce = true
+    let reached = () => {}
+    const blocked = new Promise<void>((resolve) => { reached = resolve })
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    h.deps.storage.set = async (key, value) => {
+      if (blockOnce && (value as Session)?.status === 'stopped') { blockOnce = false; reached(); await gate }
+      await original(key, value)
+    }
+    const stopping = h.manager.stop(session.id)
+    await blocked
+    await assert.rejects(h.manager.send(session.id, 'hello'), /停止后再恢复|当前操作/)
+    await assert.rejects(h.manager.open(h.cwd, session.id), /停止后再恢复/)
+    release()
+    assert.equal((await stopping).status, 'stopped')
+  } finally { release(); await h.close() }
+})
+
+test('cancelled open handles cleanup storage failure without an unhandled rejection', async () => {
+  const h = await harness()
+  const controller = new AbortController()
+  const original = h.deps.storage.set
+  let id = ''
+  h.deps.storage.set = async (_key, value) => {
+    if ((value as Session)?.id) id = (value as Session).id
+    controller.abort()
+    throw new Error('STORAGE_UNAVAILABLE')
+  }
+  try {
+    await assert.rejects(h.manager.open(h.cwd, undefined, controller.signal), /STORAGE_UNAVAILABLE/)
+    const state = await h.wait(id, (session) => Boolean(session.error?.includes('清理失败')))
+    assert.match(state.error ?? '', /STORAGE_UNAVAILABLE/)
+  } finally { h.deps.storage.set = original; await h.close() }
 })

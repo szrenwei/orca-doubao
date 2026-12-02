@@ -3,6 +3,7 @@
   "id": "doubao",
   "name": "Doubao",
   "version": "0.1.0",
+  "repository": "https://github.com/szrenwei/orca-doubao",
   "description": "在 Orca 中使用本机 Doubao：流式聊天、工具审批、模型选择与会话恢复。",
   "engines": {
     "orca": ">=1.4.248"

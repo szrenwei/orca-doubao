@@ -36,3 +36,17 @@ test('routes an approval to its session and ignores older streamed snapshots', a
   assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
+
+test('omits untouched optional question fields from the submitted answer', async () => {
+  let content: unknown
+  const question = { ...fixtureSession, status: 'waiting' as const, approvals: [{ id: 'question-1', kind: 'question' as const, title: '补充信息', detail: '', options: [], schema: { type: 'object', required: ['name'], properties: { name: { type: 'string' }, count: { type: 'integer', minimum: 1 }, choice: { type: 'string', enum: ['a', 'b'] } } } }] }
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'doubao.bootstrap': () => fixtureBootstrap(question),
+    'doubao.answer': (input) => { content = input.content; return { ...question, approvals: [] } }
+  } }) })
+  await view.type({ label: 'name' }, 'ren')
+  await view.press({ text: '提交回答' })
+  assert.deepEqual(content, { name: 'ren' })
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
